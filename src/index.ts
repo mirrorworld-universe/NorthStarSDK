@@ -11,6 +11,7 @@ import { PortalProgram, WITHDRAWAL_SINK } from "./programs/portal";
 import { TokenBridgeProgram } from "./programs/tokenBridge";
 import { sameBytes, SessionManager, SessionSnapshot } from "./session/SessionManager";
 import { acknowledgeErTransaction, ErAcknowledgementOptions, ErTransactionAcknowledgement, ErTransactionOptions, submitErTransaction } from "./solana/erTransaction";
+import { ErAccountObserver, ErAccountObserverOptions } from "./solana/erAccountObserver";
 import {
   getVersionedTxSignatureBase58, sendRawVersionedTransaction,
   signVersionedTransaction, toPublicKey,
@@ -24,6 +25,8 @@ export { sessionCommitment } from "./programs/continuity";
 export { calculateErVrfDeadlineSlots } from "./solana/erVrfDeadline";
 export type { ErVrfDeadlineBudget, VrfDeadlineLimits } from "./solana/erVrfDeadline";
 export type { ErAcknowledgementOptions, ErTransactionAcknowledgement, ErTransactionOptions } from "./solana/erTransaction";
+export { ErAccountObserver } from "./solana/erAccountObserver";
+export type { ErAccountObservation, ErAccountObserverOptions, ErAccountWatchOptions, ErObservationSocket, ErObservationSource } from "./solana/erAccountObserver";
 export type { Hash32, SessionIdentity } from "./programs/continuity";
 export type { SessionSnapshot } from "./session/SessionManager";
 export * from "./types";
@@ -100,6 +103,10 @@ export class NorthStarSDK {
 
   async getSessionSnapshot(): Promise<SessionSnapshot> {
     return this.sessionManager().getSession();
+  }
+
+  createErAccountObserver(wsEndpoint: string, options?: ErAccountObserverOptions): ErAccountObserver {
+    return new ErAccountObserver(this.ephemeral_rpc, wsEndpoint, options);
   }
 
   async getExecutionSession(): Promise<SessionSnapshot> {

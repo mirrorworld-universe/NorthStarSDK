@@ -211,6 +211,35 @@ mean the transaction failed. Reconcile the saved signature in the same session.
 Do not create a replacement request or show a VRF result based on either status.
 Settlement backpressure can still prevent an acknowledgement inside the budget.
 
+### Observe the finalized ER output without waiting for a poll
+
+Reuse one observer for all draws. Supply the WebSocket endpoint for the same ER
+as the SDK's HTTP endpoint. Start the watch before sending the signed request.
+The selector must check the expected consumer owner and identify this draw's
+output, not a stale value in a reused account.
+
+```ts
+const observer = sdk.createErAccountObserver("wss://ephemeral.devnet.sonic.game/");
+const cancel = new AbortController();
+const output = observer.waitForAccount(consumerSlot, (account) => {
+  if (!account.owner.equals(consumerProgramId)) return undefined;
+  return decodeOutputForThisDraw(account.data); // undefined until this draw has an output
+}, { signal: cancel.signal });
+
+// Keep request receipt and callback observation separate.
+const receipt = sdk.sendAndAcknowledgeErTransaction(signedVrfRequest);
+void receipt.then(showRequestStatus, reconcileOriginalSignature);
+const { value, slot, source } = await output;
+// If abandoning the watch, call cancel.abort(); at app shutdown, observer.close().
+```
+
+The observer reads back after subscribing and reconnecting, and falls back to
+bounded HTTP checks if the stream is unavailable. Use the runtime's WebSocket
+or supply `openSocket` on clients without one. `source` distinguishes a push
+notification from a readback. The result is finalized **on the ER**; it is not
+L1 settlement, and the observer does not independently verify a VRF proof or
+submit, resend, or replace a transaction.
+
 For checkpoint-gated VRF, use `calculateErVrfDeadlineSlots(budget, limits)` with the
 observed ER slot interval and Coordinator limits. Include checkpoint wait,
 challenge/finality, queue wait, delivery, and a safety margin in milliseconds.
