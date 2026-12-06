@@ -58,7 +58,7 @@ Replace both arguments with your saved **request-creation signature** and its **
 
 ### 3. Wire a new request into the app
 
-For a client that already builds and signs test-consumer requests, use the [v0.2.0-devnet.1 SDK prerelease](https://github.com/mirrorworld-universe/NorthStarSDK/releases/tag/v0.2.0-devnet.1) (GitHub tarball, SHA-256 `e02a6770348cc89388165867c770fb244386272c9ea6acaaa2b5d96d996b133f`). The published SDK provides the acknowledgement method; the example files live in this repository. `makeDevnetSdk` in [live-receipt.cjs](./live-receipt.cjs) shows the devnet configuration.
+For a client that already builds and signs test-consumer requests, build the SDK from Git tag [`v0.2.0-devnet.2`](https://github.com/mirrorworld-universe/NorthStarSDK/tree/v0.2.0-devnet.2). That tag provides the acknowledgement method and the [finalized ER account observer](https://github.com/mirrorworld-universe/NorthStarSDK/blob/v0.2.0-devnet.2/README.md#observe-the-finalized-er-output-without-waiting-for-a-poll). This demo adapter is an example in the source checkout, not part of the SDK package. `makeDevnetSdk` in [live-receipt.cjs](./live-receipt.cjs) shows the devnet configuration.
 
 ```js
 // Save the signed bytes, signature, request PDA and session before submission.
