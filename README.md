@@ -250,6 +250,20 @@ The helper rounds up, applies the on-chain minimum, and rejects an insufficient
 ceiling. It does not guarantee a wall-clock TTL or change on-chain configuration.
 Checkpoint-gated signing and settlement-pending write retries remain required.
 
+### VRF requests on L1
+
+When the Coordinator, your consumer program and the verifier are all on L1, the
+Native relay can run in its direct-L1 mode. It discovers the request on L1, the
+signer rereads it from L1 at confirmed commitment, and the fulfillment and
+callback land on L1 directly. No ER session, checkpoint or settlement is involved.
+
+- Send the request with your normal L1 client; the ER-only
+  `sendAndAcknowledgeErTransaction` statuses do not apply.
+- Do not size the deadline with `calculateErVrfDeadlineSlots`. Its checkpoint,
+  challenge and finality components exist only for ER requests. Use the
+  Coordinator's current default deadline unless you have measured a reason not to.
+- Show the result only from a confirmed callback transaction, as before.
+
 ## Unavailable lifecycle operations
 
 Close-session, undelegation, undelegation-request and immediate token-payout APIs
