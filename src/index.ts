@@ -11,6 +11,7 @@ import { PortalProgram, WITHDRAWAL_SINK } from "./programs/portal";
 import { TokenBridgeProgram } from "./programs/tokenBridge";
 import { sameBytes, SessionManager, SessionSnapshot } from "./session/SessionManager";
 import { acknowledgeErTransaction, ErAcknowledgementOptions, ErTransactionAcknowledgement, ErTransactionOptions, submitErTransaction } from "./solana/erTransaction";
+import { ErAdmissionError } from "./solana/erAdmissionError";
 import { ErAccountObserver, ErAccountObserverOptions } from "./solana/erAccountObserver";
 import {
   getVersionedTxSignatureBase58, sendRawVersionedTransaction,
@@ -25,6 +26,8 @@ export { sessionCommitment } from "./programs/continuity";
 export { calculateErVrfDeadlineSlots } from "./solana/erVrfDeadline";
 export type { ErVrfDeadlineBudget, VrfDeadlineLimits } from "./solana/erVrfDeadline";
 export type { ErAcknowledgementOptions, ErTransactionAcknowledgement, ErTransactionOptions } from "./solana/erTransaction";
+export { ErAdmissionError } from "./solana/erAdmissionError";
+export type { ErAdmissionReason } from "./solana/erAdmissionError";
 export { ErAccountObserver } from "./solana/erAccountObserver";
 export type { ErAccountObservation, ErAccountObserverOptions, ErAccountWatchOptions, ErObservationSocket, ErObservationSource } from "./solana/erAccountObserver";
 export type { Hash32, SessionIdentity } from "./programs/continuity";
@@ -121,8 +124,11 @@ export class NorthStarSDK {
       this.ephemeralRollupReader.getSessionPda(),
       this.ephemeral_rpc.getAccountInfo(expectedAddress, "confirmed"),
     ]);
-    if (status.isSyncing || status.latestSyncedSlot < status.latestL1Slot || status.checkpointError != null) {
-      throw new Error("ER runtime is syncing or has a checkpoint error");
+    if (status.checkpointError != null) {
+      throw new ErAdmissionError("checkpoint-error", `ER checkpoint error: ${status.checkpointError}`);
+    }
+    if (status.isSyncing || status.latestSyncedSlot < status.latestL1Slot) {
+      throw new ErAdmissionError("runtime-syncing", "ER runtime is syncing");
     }
     if (!address?.equals(expectedAddress)) throw new Error("ER session differs from L1");
     if (!account || account.executable || !account.owner.equals(this.portalProgramId)) {

@@ -169,13 +169,30 @@ payout. It does not submit transactions.
 
 Use `sdk.sendAndConfirmErTransaction(signedTransaction, options)` for transactions
 already built and signed for `getEphemeralRpc()`. It pins the execution session,
-polls ER receipts, and retries only the exact checkpoint-settlement-pending
-`SendTransactionError` with an empty submission signature. Every broadcast uses
-the original signed bytes; it never refreshes the blockhash or signs a replacement.
-Other errors propagate. An observed receipt suppresses further broadcasts even if
-a later status poll returns null. Defaults are a five-minute timeout, 500 ms polling,
-and at most 600 attempts. Timeout/expiry requires reconciling the saved signature,
-not generating another request. Existing L1 submission methods are unchanged.
+polls ER receipts, and retries only an explicit checkpoint admission refusal.
+Every broadcast uses the original signed bytes. A successful send or observed
+receipt stops broadcasts, even if a later status poll returns null. Defaults are
+a five-minute timeout, 500 ms polling, and at most 600 attempts. Existing L1
+submission methods are unchanged.
+
+Catch the exported `ErAdmissionError` and switch on `reason`, not `message`:
+
+| `reason` | Meaning | `canResendUnchanged` |
+| --- | --- | --- |
+| `runtime-syncing` | ER sync is still in progress. | Only if this submission had no accepted send or observed receipt. |
+| `settlement-pending` | The retry budget ended after a known checkpoint admission refusal, with no later uncertain send. | `true` |
+| `checkpoint-error` | The runtime reported a checkpoint fault. | `false` |
+
+When `canResendUnchanged` is true, use only the saved signed bytes after the ER is
+ready, and only while they are valid in the same execution session. The property
+describes this SDK call, not any other attempts to send the same transaction. The
+error carries the saved `signature` when it comes from a submission helper. If a
+send might have landed, reconcile that signature; a timeout, transport failure,
+or missing receipt is not a reason to sign a replacement.
+
+Current validators use a generic RPC error code for settlement refusal. The SDK
+keeps the exact legacy response check inside the submission helper and does not
+classify unknown responses as safe to resend.
 
 ### Show VRF request receipt before settlement
 

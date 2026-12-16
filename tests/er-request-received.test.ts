@@ -1,5 +1,5 @@
 import { Keypair, PublicKey, SendTransactionError, SystemProgram, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
-import { getVersionedTxSignatureBase58 } from "../src";
+import { ErAdmissionError, getVersionedTxSignatureBase58 } from "../src";
 import { SESSION, sdkFixture, sessionFrame } from "./fixtures/continuity";
 
 const confirmed = { value: [{ slot: 42, confirmationStatus: "confirmed", err: null }] };
@@ -135,15 +135,39 @@ it("does not acknowledge a receipt if the ER restarts after submission", async (
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-it.each(["before", "after"] as const)("blocks acknowledgement on sync lag %s submission", async when => {
-  const { sdk, reader, transaction, send } = fixture();
+it.each(["before", "after"] as const)("reports typed sync lag %s submission", async when => {
+  const { sdk, reader, transaction, signature, send } = fixture();
   const synced = await reader.getSyncStatus();
   const lagging = { ...synced, latestSyncedSlot: synced.latestL1Slot - 1n };
   reader.getSyncStatus.mockClear();
   if (when === "after") reader.getSyncStatus.mockResolvedValueOnce(synced);
   reader.getSyncStatus.mockResolvedValueOnce(lagging);
-  await expect(sdk.sendAndAcknowledgeErTransaction(transaction)).rejects.toThrow(/ER runtime is syncing/);
+  const result = sdk.sendAndAcknowledgeErTransaction(transaction);
+  await expect(result).rejects.toBeInstanceOf(ErAdmissionError);
+  await expect(result).rejects.toMatchObject({
+    reason: "runtime-syncing", signature, canResendUnchanged: when === "before",
+  });
   expect(send).toHaveBeenCalledTimes(when === "after" ? 1 : 0);
+});
+
+it("never recommends resending when sync lags after acceptance during confirmation", async () => {
+  const { sdk, reader, transaction, signature, send } = fixture();
+  const synced = await reader.getSyncStatus();
+  reader.getSyncStatus.mockResolvedValueOnce(synced).mockResolvedValueOnce({ ...synced, isSyncing: true });
+  await expect(sdk.sendAndConfirmErTransaction(transaction, { intervalMs: 1 })).rejects.toMatchObject({
+    name: "ErAdmissionError", reason: "runtime-syncing", signature, canResendUnchanged: false,
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("gives no resend permission for a checkpoint error even when the runtime is syncing", async () => {
+  const { sdk, reader, transaction, signature, send } = fixture();
+  const synced = await reader.getSyncStatus();
+  reader.getSyncStatus.mockResolvedValueOnce({ ...synced, isSyncing: true, checkpointError: "checkpoint_lineage_mismatch" });
+  await expect(sdk.sendAndConfirmErTransaction(transaction)).rejects.toMatchObject({
+    name: "ErAdmissionError", reason: "checkpoint-error", signature, canResendUnchanged: false,
+  });
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("requires the same session for any settlement-pending retry", async () => {
