@@ -1,4 +1,5 @@
 import { Connection, SendTransactionError, VersionedTransaction } from "@solana/web3.js";
+import { ErAdmissionError } from "./erAdmissionError";
 import { getVersionedTxSignatureBase58 } from "./kitCompat";
 
 export interface ErTransactionOptions {
@@ -18,7 +19,7 @@ export type ErTransactionAcknowledgement =
 type ErConnection = Pick<Connection, "sendRawTransaction" | "getSignatureStatuses" | "isBlockhashValid">;
 type ErReceipt = { signature: string; slot: bigint };
 
-const settlementPending = "canonical checkpoint awaits settlement; retry after settlement";
+const legacySettlementRefusal = "canonical checkpoint awaits settlement; retry after settlement";
 const rank = { processed: 0, confirmed: 1, finalized: 2 };
 const has = (value: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(value, key);
 
@@ -96,9 +97,19 @@ async function sendSaved(
     if (submitted !== signature) throw new Error("Submitted ER transaction signature differs");
     return true;
   } catch (error) {
-    // web3.js keeps the submission signature in a TypeScript-private runtime field.
-    if (!(error instanceof SendTransactionError) || Reflect.get(error, "signature") !== "" || error.transactionError.message !== settlementPending) throw error;
+    // Current validators use a generic RPC code. web3.js keeps the submission signature in a private field.
+    if (!(error instanceof SendTransactionError) || Reflect.get(error, "signature") !== "" ||
+        error.transactionError.message !== legacySettlementRefusal) throw error;
     return false;
+  }
+}
+
+async function checkAdmission(check: () => Promise<void>, signature: string, observeOnly: boolean): Promise<void> {
+  try {
+    await check();
+  } catch (error) {
+    if (!(error instanceof ErAdmissionError)) throw error;
+    throw new ErAdmissionError(error.reason, error.message, signature, !observeOnly && error.reason === "runtime-syncing");
   }
 }
 
@@ -118,19 +129,29 @@ export async function submitErTransaction(
   const intent = signedIntent(transaction);
   const { signature } = intent;
   const budget = confirmationBudget(signature, timeout);
-  let observed = false;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    await budget.run(checkSession);
-    const receipt = await budget.run(() => getReceipt(connection, signature));
-    if (receipt !== null) {
-      observed = true;
-      if (receipt.rank >= rank[commitment]) return { signature, slot: receipt.slot };
-    } else if (!observed) {
-      await budget.run(() => checkBlockhash(connection, intent));
-      await budget.run(() => sendSaved(connection, intent, commitment, options.skipPreflight ?? false));
+  let observeOnly = false;
+  let refusedForSettlement = false;
+  try {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      await budget.run(() => checkAdmission(checkSession, signature, observeOnly));
+      const receipt = await budget.run(() => getReceipt(connection, signature));
+      if (receipt !== null) {
+        observeOnly = true;
+        refusedForSettlement = false;
+        if (receipt.rank >= rank[commitment]) return { signature, slot: receipt.slot };
+      } else if (!observeOnly) {
+        await budget.run(() => checkBlockhash(connection, intent));
+        // A send still in flight at the deadline invalidates any earlier refusal.
+        refusedForSettlement = false;
+        observeOnly = await budget.run(() => sendSaved(connection, intent, commitment, options.skipPreflight ?? false));
+        refusedForSettlement = !observeOnly;
+      }
+      if (attempt + 1 < attempts) await budget.delay(interval);
     }
-    if (attempt + 1 < attempts) await budget.delay(interval);
+  } catch (error) {
+    if (!(error instanceof ErConfirmationTimeout) || !refusedForSettlement) throw error;
   }
+  if (refusedForSettlement) throw new ErAdmissionError("settlement-pending", legacySettlementRefusal, signature, true);
   throw new ErConfirmationTimeout(signature);
 }
 
@@ -149,13 +170,14 @@ export async function acknowledgeErTransaction(
   const budget = confirmationBudget(signature, timeout);
   const read = () => budget.run(() => getReceipt(connection, signature));
   const acknowledge = async (slot: bigint): Promise<ErTransactionAcknowledgement> => {
-    await budget.run(checkBeforeAcknowledgement);
+    await budget.run(() => checkAdmission(checkBeforeAcknowledgement, signature, true));
     return { status: "er-confirmed", signature, slot };
   };
   let observeOnly = false;
   let refusedForSettlement = false;
+  const checkBeforeOffer = () => checkAdmission(checkBeforeSend, signature, false);
   try {
-    await budget.run(checkBeforeSend);
+    await budget.run(checkBeforeOffer);
     for (let attempt = 0; attempt < attempts; attempt++) {
       let receipt = await read();
       if (receipt !== null) {
@@ -163,7 +185,7 @@ export async function acknowledgeErTransaction(
         refusedForSettlement = false;
         if (receipt.rank >= rank.confirmed) return await acknowledge(receipt.slot);
       } else if (!observeOnly) {
-        if (attempt > 0) await budget.run(checkBeforeSend);
+        if (attempt > 0) await budget.run(checkBeforeOffer);
         await budget.run(() => checkBlockhash(connection, intent));
         // An in-flight send at the deadline has an unknown outcome, even after a previous refusal.
         refusedForSettlement = false;

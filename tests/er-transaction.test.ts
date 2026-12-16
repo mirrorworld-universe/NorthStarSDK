@@ -56,11 +56,27 @@ it.each(["changed-message", "nonempty-signature", "plain-error"])("does not retr
   expect(value.connection.sendRawTransaction).toHaveBeenCalledTimes(1);
 });
 
-it("retains the original intent when the bounded retry budget expires", async () => {
+it("reports a typed settlement refusal when the bounded retry budget expires", async () => {
   const value = fixture();
   value.connection.sendRawTransaction.mockRejectedValue(pending());
-  await expect(submitErTransaction(value.connection, value.transaction, value.checkSession, { ...options, maxAttempts: 3 })).rejects.toThrow(/timeout/i);
+  await expect(submitErTransaction(value.connection, value.transaction, value.checkSession, { ...options, maxAttempts: 3 }))
+    .rejects.toMatchObject({ name: "ErAdmissionError", reason: "settlement-pending", canResendUnchanged: true, signature: value.signature });
   expect(value.connection.sendRawTransaction).toHaveBeenCalledTimes(3);
+});
+
+it("does not reuse a refusal after a later send has an unknown outcome", async () => {
+  jest.useFakeTimers();
+  try {
+    const value = fixture();
+    value.connection.sendRawTransaction.mockRejectedValueOnce(pending()).mockImplementation(() => new Promise(() => {}));
+    const result = submitErTransaction(value.connection, value.transaction, value.checkSession, { ...options, timeoutMs: 200 });
+    const rejected = expect(result).rejects.toThrow(/timeout/i);
+    await jest.advanceTimersByTimeAsync(200);
+    await rejected;
+    expect(value.connection.sendRawTransaction).toHaveBeenCalledTimes(2);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it("stops before another broadcast when the session check fails", async () => {
@@ -77,6 +93,17 @@ it("never broadcasts an expired signed transaction", async () => {
   value.connection.isBlockhashValid.mockResolvedValue({ context: { slot: 12 }, value: false });
   await expect(submitErTransaction(value.connection, value.transaction, value.checkSession, options)).rejects.toThrow(/expired/i);
   expect(value.connection.sendRawTransaction).not.toHaveBeenCalled();
+});
+
+it("does not rebroadcast after acceptance while the receipt is not yet visible", async () => {
+  const value = fixture();
+  value.connection.getSignatureStatuses
+    .mockResolvedValueOnce({ value: [null] })
+    .mockResolvedValueOnce({ value: [null] })
+    .mockResolvedValueOnce({ value: [{ slot: 13, confirmationStatus: "confirmed", err: null }] });
+  await expect(submitErTransaction(value.connection, value.transaction, value.checkSession, options))
+    .resolves.toEqual({ signature: value.signature, slot: 13n });
+  expect(value.connection.sendRawTransaction).toHaveBeenCalledTimes(1);
 });
 
 it("does not rebroadcast after observing a receipt, even if a later poll is null", async () => {

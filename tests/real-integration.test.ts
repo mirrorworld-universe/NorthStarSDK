@@ -3,7 +3,7 @@ import {
 } from "@solana/web3.js";
 import bs58 from "bs58";
 import { config } from "dotenv";
-import { NorthStarSDK, signVersionedTransaction } from "../src";
+import { ErAdmissionError, NorthStarSDK, signVersionedTransaction } from "../src";
 import { assertDevelopmentDeployment } from "./live-config";
 
 config();
@@ -32,7 +32,7 @@ async function poll<T>(phase: string, read: () => Promise<T>, ready: (value: T) 
       const value = await read();
       if (ready(value)) return value;
     } catch (error) {
-      if (String(error).includes("checkpoint error")) throw error;
+      if (error instanceof ErAdmissionError && error.reason === "checkpoint-error") throw error;
       lastError = error;
     }
     await new Promise(resolve => setTimeout(resolve, 500));
